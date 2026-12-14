@@ -5,7 +5,7 @@ import time
 
 from src.bot.main import run_dose_bot, run_expert_bot, run_professor_bot
 from src.logger import setup_logging
-from src.tg_methods import client as tg_client
+from src.tg_methods import client as tg_client, connect_lookup_client
 
 logger = logging.getLogger("main")
 RESTART_DELAY_SECONDS = 3.0
@@ -56,7 +56,7 @@ async def _heartbeat(stop_event: asyncio.Event, task_map: dict[str, asyncio.Task
 
 
 async def main():
-    await tg_client.start()
+    await connect_lookup_client()
     stop_event = asyncio.Event()
     task_map: dict[str, asyncio.Task] = {
         "professor_bot": asyncio.create_task(_run_forever("professor_bot", run_professor_bot)),
