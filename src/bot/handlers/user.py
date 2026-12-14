@@ -101,6 +101,12 @@ async def handle_user_start(message: Message, state: FSMContext, expert_bot, exp
     return await expert_bot.parse_response(response, message, back_menu=True)
 
 
+@expert_user_router.message(Command("send", "stop_send"))
+@dose_user_router.message(Command("send", "stop_send"))
+async def handle_unavailable_broadcast(message: Message):
+    return await message.answer("У вашего аккаунта нет доступа к рассылкам в этом боте.")
+
+
 @expert_user_router.message(user_states.Registration.phone)
 @dose_user_router.message(user_states.Registration.phone)
 async def handle_user_registration(message: Message, state: FSMContext, expert_bot, expert_client):
