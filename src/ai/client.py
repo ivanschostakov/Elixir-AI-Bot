@@ -22,6 +22,7 @@ from config import (
     INSTRUCTIONS_DIR,
 )
 from src.ai.telegram_mentor import mentor_conversation, save_mentor_conversation
+from src.ai.telegram_mentor import TELEGRAM_STOREFRONT_INSTRUCTIONS, render_shop_site, telegram_readonly_catalog, telegram_storefront
 
 turn_model_overrides: ContextVar[dict[str, str] | None] = ContextVar("turn_model_overrides", default=None)
 
@@ -148,7 +149,8 @@ class ProfessorClient(AsyncClient):
         metadata = {"bot_keyword": self.__keyword}
         if user_id is not None: metadata["user_id"] = str(user_id)
         conversation = await self.conversations.create(metadata=metadata, **({"items": items} if items else {}))
-        if user_id is not None and catalog_context.get() is None:
+        context = catalog_context.get()
+        if user_id is not None and (context is None or context.get("shop_only")):
             save_mentor_conversation(user_id, "assistant:" + self.__keyword, conversation.id)
         return conversation.id
 
@@ -350,7 +352,9 @@ class ProfessorClient(AsyncClient):
         tools = self._build_tools() + (CATALOG_TOOLS if context is not None else [])
         if context is not None and context.get("saved") is not None:
             tools = [*tools, PROFILE_TOOL, *JOURNAL_TOOLS]
-        instructions = self.instructions + (CATALOG_INSTRUCTIONS + memory_instructions(context) if context is not None else "")
+        instructions = self.instructions + (CATALOG_INSTRUCTIONS + memory_instructions(context) if context is not None and not context.get("shop_only") else "")
+        if context is not None and telegram_storefront.get():
+            instructions += "\n" + TELEGRAM_STOREFRONT_INSTRUCTIONS
         reasoning = self._build_reasoning_payload()
         nutrition_task = context is not None and (context.get("food_lookup_mode") or
             context.get("button_action") in {"suggest", "analyze_day"})
@@ -396,12 +400,14 @@ class ProfessorClient(AsyncClient):
         kwargs = dict(input_text=input_text, conversation_id=conversation_id, file_contents=file_contents,
                       image_contents=image_contents, user_id=user_id, trace_id=trace_id)
         if user_id is None or catalog_context.get() is not None:
-            return await self._send_message_v2(**kwargs)
+            with telegram_readonly_catalog():
+                return await self._send_message_v2(**kwargs)
         lock = self.__plain_locks.setdefault(user_id, asyncio.Lock())
         async with lock:
             scoped_id = mentor_conversation(user_id, "assistant:" + self.__keyword)
             kwargs["conversation_id"] = scoped_id or await self._continue_in_new_conversation(conversation_id, user_id)
-            return await self._send_message_v2(**kwargs)
+            with telegram_readonly_catalog():
+                return await self._send_message_v2(**kwargs)
 
     async def _send_message_v2(self, input_text: str, conversation_id: str | None, file_contents: list[tuple[str, bytes]] | None = None, image_contents: list[tuple[str, bytes]] | None = None, user_id: int | None = None, trace_id: str | None = None) -> dict[str, Any]:
         started_at = int(time.time())
@@ -482,7 +488,7 @@ class ProfessorClient(AsyncClient):
         extract_started = step_started
         self.__logger.info("AI client step | trace=%s | stage=response.extract.start", trace_id)
 
-        response_text = self._extract_v2_text(response)
+        response_text = render_shop_site(self._extract_v2_text(response), catalog_context.get())
         response_files = await self._extract_v2_files(response, started_at)
         image_count = sum(1 for f in response_files if (f.get("kind") if isinstance(f, dict) else None) == "image")
         file_count = sum(1 for f in response_files if (f.get("kind") if isinstance(f, dict) else None) == "file")

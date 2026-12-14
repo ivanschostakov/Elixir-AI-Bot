@@ -34,6 +34,7 @@ from src.bot.middleware import ContextMiddleware
 from src.bot.miniapp_contact import MiniAppContactMiddleware
 from src.bot.texts import user_texts
 from src.ai.client import ProfessorClient, turn_model_overrides
+from src.ai.telegram_mentor import telegram_storefront
 from src.ai.webapp_client import webapp_client
 
 RESPONSES_CITATION_BLOCK_RE = re.compile(r"\ue200.*?\ue201", re.DOTALL)
@@ -368,9 +369,11 @@ professor_dp = Dispatcher(storage=MemoryStorage())
 async def use_elixirpeptide_chat_models(handler, event, data):
     # The free client is shared with another bot; restrict the overrides to this dispatcher.
     token = turn_model_overrides.set({"professor": "gpt-5.4-mini", "new": "gpt-5.4"})
+    storefront_token = telegram_storefront.set(True)
     try:
         return await handler(event, data)
     finally:
+        telegram_storefront.reset(storefront_token)
         turn_model_overrides.reset(token)
 
 

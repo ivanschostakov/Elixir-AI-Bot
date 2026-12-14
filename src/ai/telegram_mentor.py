@@ -18,10 +18,13 @@ import config
 
 log = logging.getLogger("telegram_mentor")
 catalog_context = ContextVar("telegram_catalog", default=None)
+telegram_storefront = ContextVar("telegram_storefront", default=False)
 button_action = ContextVar("mentor_button_action", default=None)
 food_lookup_mode = ContextVar("mentor_food_lookup", default=False)
 _conversation_locks = WeakValueDictionary()
 SHOP_MARKER = "[[OPEN_SHOP]]"
+SHOP_SITE_MARKER = "[[ELIXIR_WEBSITE]]"
+SHOP_SITE_URL = "https://elixirpeptide.ru/"
 CATALOG_NAMES = {"search_catalog_products", "get_catalog_product", "get_product_stock"}
 CATALOG_TOOLS = [
     {"type": "function", "name": "search_catalog_products", "description": "Search the live mobile-app catalog by name, SKU or description; empty query browses products. Use for product recommendations, price and availability; never invent catalog data.", "strict": False,
@@ -31,6 +34,12 @@ CATALOG_TOOLS = [
     {"type": "function", "name": "get_product_stock", "description": "Check current availability before claiming a product can be bought.", "strict": False,
      "parameters": {"type": "object", "properties": {"product_id": {"type": "integer", "minimum": 1}, "variant_id": {"type": "integer", "minimum": 1}}, "additionalProperties": False}},
 ]
+TELEGRAM_STOREFRONT_INSTRUCTIONS = """
+Магазин ElixirPeptide в Telegram
+Первый шаг для вопроса о конкретном пептиде, товаре или его упаковке: вызови search_catalog_products до текстового ответа. Это обязательно и для отсылки «этот гель», «а тот пептид» или «есть поменьше», когда точное название понятно из предыдущих сообщений. Возьми короткое название или SKU из контекста, учитывай синоним, транслитерацию или опечатку. Если нет точного совпадения, попробуй известное альтернативное написание. Не говори «не нашёл», «не вижу в каталоге» и не проси название повторно, пока не попробовал этот поиск. Для наличия, цены и упаковки используй живой каталог, а не file_search или память. Не связывай общий запрос о здоровье, цель или похожий эффект с конкретным пептидом. Не подменяй вещество похожим товаром.
+Если точное совпадение подтверждено и вопрос справочный или товарный, ответь по сути, назови найденный товар без медицинских обещаний и обязательно добавь [[ELIXIR_WEBSITE]] отдельной строкой в конце, даже если покупатель ещё не спрашивал, где купить. Сервер подставит официальный сайт. Не пиши свои адреса или Markdown-ссылки на магазин. Проверяй наличие и цену; не обещай, что данные каталога приложения действуют на сайте.
+Не предлагай магазин, если человек попросил не рекламировать, описывает симптомы или побочные эффекты, спрашивает о противопоказаниях, беременности, дозировке, лечении или самостоятельном применении. Не продвигай исследовательский товар для применения человеком. При неясном или отсутствующем совпадении не добавляй маркер и не предлагай случайный товар. Не выдавай карточку или ссылку за назначение врача. Не оформляй заказ.
+"""
 CATALOG_INSTRUCTIONS = """
 Никогда не показывай пользователю внутренние ID, номера черновиков, названия API и инструментов. Итог называй по содержанию: «оценка еды», «ваша программа», «вес». Не добавляй служебные статусы в текст. Суммарные значения готового черновика бери из ответа сервера, а не пересчитывай в прозе.
 Наставник ведёт один продолжающийся диалог. Кнопка задаёт задачу, а не запускает обязательную анкету. Отвечай с учётом истории и актуальных данных сервера; не требуй форматов, списков полей и повторного заполнения известного профиля. При смене темы спокойно продолжи разговор. Уточняй только действительно недостающую деталь, не спрашивай повторно явно сообщённое.
@@ -90,6 +99,27 @@ class BridgeError(RuntimeError):
 
 def configured():
     return bool(config.env("TELEGRAM_AI_API_URL", "") and config.env("TELEGRAM_AI_BRIDGE_SECRET", ""))
+
+
+@contextmanager
+def telegram_readonly_catalog():
+    if not telegram_storefront.get() or not configured() or catalog_context.get() is not None:
+        yield
+        return
+    token = catalog_context.set({"usage": [0, 0, 0], "shop_only": True})
+    try:
+        yield
+    finally:
+        catalog_context.reset(token)
+
+
+def render_shop_site(text: str, context: dict | None) -> str:
+    if SHOP_SITE_MARKER not in text:
+        return text
+    clean = text.replace(SHOP_SITE_MARKER, "").strip()
+    if telegram_storefront.get() and context and context.get("catalog_hit") and SHOP_SITE_URL not in clean:
+        return f"{clean}\n\nПосмотреть на сайте: {SHOP_SITE_URL}".strip()
+    return clean
 
 
 def purchase_intent(text):
@@ -375,7 +405,10 @@ async def execute_tool(context, name, arguments):
                 context.setdefault("replaced_review_ids", []).append(payload["replaces_id"])
         return result
     if name in CATALOG_NAMES:
-        return await api("/catalog", {"name": name, "arguments": arguments})
+        result = await api("/catalog", {"name": name, "arguments": arguments})
+        if result.get("ok") and any(result.get(field) for field in ("items", "product", "product_id", "variant")):
+            context["catalog_hit"] = True
+        return result
     if name == "update_mentor_profile" and context.get("saved") is not None:
         if context.get("button_action"):
             return {"ok": False, "error": "user_facts_required"}
