@@ -6,6 +6,7 @@ from aiogram.types import Message
 from config import ELIXIR_CHAT_ID
 from src.ai.helpers import with_action
 from src.ai.webapp_client import webapp_client
+from src.bot.ai_maintenance import show_ai_maintenance
 from src.bot.handlers.new_user_helpers import _ensure_user, _resolve_last_used, LAST_USED_EXPERT
 from .ai_helpers import (
     MediaGroupFilter,
@@ -73,6 +74,8 @@ async def handle_guest_media_group(messages: list[Message], professor_bot, exper
         return None
 
     message = messages[0]
+    if await show_ai_maintenance(message, guest=True):
+        return
     user_id = message.from_user.id
     if expert_client is None:
         guest_logger.error("Guest media group received without expert_client in middleware")
@@ -100,6 +103,8 @@ async def handle_guest_media_group(messages: list[Message], professor_bot, exper
 )
 @with_action()
 async def handle_guest_single_message(message: Message, professor_bot, expert_client=None):
+    if await show_ai_maintenance(message, guest=True):
+        return
     user_id = message.from_user.id
     if expert_client is None:
         guest_logger.error("Guest single message received without expert_client in middleware")

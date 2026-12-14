@@ -7,6 +7,7 @@ from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 from config import EXPERT_ASSISTANT_ID, PROFESSOR_ASSISTANT_ID, BOT_KEYWORDS, ELIXIR_CHAT_ID
 from src.ai.helpers import CHAT_ADMIN_REPLY_FILTER
 from src.ai.webapp_client import webapp_client
+from src.bot.ai_maintenance import show_ai_maintenance
 from .ai_helpers import (
     MediaGroupFilter,
     media_group_handler,
@@ -78,6 +79,8 @@ async def _answer_admin_command(
     usage_assistant_id: str,
     command_name: str,
 ):
+    if await show_ai_maintenance(message):
+        return
     if response_client is None:
         professor_bot.log.error("%s called without client", command_name)
         return None
@@ -144,6 +147,8 @@ async def remember_media_group(messages: list[Message]):
 
 @professor_chat_router.message(Command('new_chat'))
 async def new_chat(message: Message, professor_client, expert_client=None):
+    if await show_ai_maintenance(message):
+        return
     user = await webapp_client.get_user("tg_id", message.from_user.id)
     last_used, has_unknown_last_used = _resolve_last_used(user)
     if user and has_unknown_last_used: schedule_webapp_call(safe_webapp_call(webapp_client.update_user(message.from_user.id, {"last_used": last_used}), operation="update_last_used"), operation="update_last_used")
@@ -198,6 +203,8 @@ async def handle_mentioned_message(message: Message, professor_bot, expert_clien
         return None
     if not message.from_user:
         return None
+    if await show_ai_maintenance(message):
+        return
     if expert_client is None:
         professor_bot.log.error("Mention received without expert_client")
         return None

@@ -13,6 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import FSInputFile, Message, CallbackQuery, ReplyKeyboardRemove, BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 
 from config import OWNER_TG_IDS, UFA_TZ, DATA_DIR, WEBAPP_BASE_DOMAIN
+from src.bot.ai_maintenance import show_ai_maintenance
 from src.bot.handlers.new_user_helpers import _get_unverified_requests_count, _request_phone, _ensure_user, _should_spend_premium_request, _can_use_professor_mode, _resolve_mode_client, _resolve_last_used, LAST_USED_EXPERT, LAST_USED_PROFESSOR, UNVERIFIED_REQUEST_LIMIT
 from src.bot.handlers.mentor_access import consume_mentor_phone_input, phone_registration_lock, resume_mentor_phone
 from src.calc import generate_drug_graphs, plot_filled_scale
@@ -322,6 +323,8 @@ async def handle_verification_code(message: Message, state: FSMContext):
 
 @professor_user_router.message(user_states.Registration.phone)
 async def handle_user_registration(message: Message, state: FSMContext, professor_bot, professor_client, expert_client=None):
+    if await show_ai_maintenance(message):
+        return
     if not message.contact or message.contact.user_id != message.from_user.id:
         return await message.answer(user_texts.verify_phone.replace('*', message.from_user.full_name), reply_markup=user_keyboards.phone)
     phone = normalize_phone(message.contact.phone_number)
@@ -504,6 +507,8 @@ async def handle_course_interval_days(message: Message, state: FSMContext):
 
 @professor_user_router.message(Command('new_chat'))
 async def handle_new_chat(message: Message, state: FSMContext, professor_client, expert_client=None):
+    if await show_ai_maintenance(message):
+        return
     if mentor_enabled(message.from_user.id):
         reset_mentor_conversations(message.from_user.id)
         return await message.answer("Начали новый диалог с наставником. Ваш профиль сохранён.")
@@ -524,6 +529,9 @@ async def handle_user_call(call: CallbackQuery, state: FSMContext):
         return await call.message.edit_text(user_texts.about, reply_markup=user_keyboards.back)
     elif data[0] == "offer": return await offer(call.message)
     elif data[0] == "ai":
+        if await show_ai_maintenance(call.message):
+            await call.answer()
+            return
         if data[1] == "start": await call.message.edit_text(user_texts.pick_ai, reply_markup=user_keyboards.pick_ai)
 
         elif data[1] == "free":
@@ -594,6 +602,8 @@ async def handle_media_group(messages: list[Message], state: FSMContext, profess
 
 async def _handle_media_group(messages: list[Message], state: FSMContext, professor_bot, professor_client, expert_client=None):
     message = messages[0]
+    if await show_ai_maintenance(message):
+        return
     user_id = message.from_user.id
 
     existing_user = await webapp_client.get_user("tg_id", user_id)
@@ -648,6 +658,8 @@ async def _handle_media_group(messages: list[Message], state: FSMContext, profes
 @professor_user_router.message(lambda message: not message.media_group_id and ((message.text and message.text.strip()) or (message.caption and message.caption.strip()) or message.photo or message.video or message.video_note or message.document or message.voice))
 @with_action()
 async def handle_single_ai_message(message: Message, state: FSMContext, professor_bot, professor_client, expert_client=None, *, mentor_followup=False, callback_error_owner=False, cached_response=None, response_sink=None):
+    if await show_ai_maintenance(message):
+        return
     user_id = message.from_user.id
     if mentor_enabled(user_id) and not mentor_followup:
         from .mentor_flows import pending_text

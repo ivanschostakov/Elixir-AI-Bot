@@ -33,7 +33,7 @@ from src.bot.keyboards import user_keyboards
 from src.bot.middleware import ContextMiddleware
 from src.bot.miniapp_contact import MiniAppContactMiddleware
 from src.bot.texts import user_texts
-from src.ai.client import ProfessorClient
+from src.ai.client import ProfessorClient, turn_model_overrides
 from src.ai.webapp_client import webapp_client
 
 RESPONSES_CITATION_BLOCK_RE = re.compile(r"\ue200.*?\ue201", re.DOTALL)
@@ -362,28 +362,32 @@ dose_dp.callback_query.middleware(ContextMiddleware(dose_bot, dose_client, role=
 professor_bot = ProfessorBot(PROFESSOR_BOT_TOKEN, BOT_NAMES[PROFESSOR_BOT_TOKEN])
 professor_client = ProfessorClient(PROFESSOR_OPENAI_API, PROFESSOR_ASSISTANT_ID, keyword="new")
 professor_dp = Dispatcher(storage=MemoryStorage())
+
+
+@professor_dp.update.outer_middleware()
+async def use_elixirpeptide_chat_models(handler, event, data):
+    # The free client is shared with another bot; restrict the overrides to this dispatcher.
+    token = turn_model_overrides.set({"professor": "gpt-5.4-mini", "new": "gpt-5.4"})
+    try:
+        return await handler(event, data)
+    finally:
+        turn_model_overrides.reset(token)
+
+
 professor_dp.callback_query.outer_middleware(MentorNavigationMiddleware())
 professor_dp.message.outer_middleware(MentorNavigationMiddleware())
 professor_dp.update.outer_middleware(MiniAppContactMiddleware())
 professor_dp.include_routers(mentor_router, professor_chat_router, professor_admin_router, professor_user_router, professor_guest_router)
-professor_dp.message.middleware(
-    ContextMiddleware(
-        professor_bot,
-        professor_client,
-        role="professor",
-        expert_bot=expert_bot,
-        expert_client=expert_client,
-    )
+professor_context = ContextMiddleware(
+    professor_bot,
+    professor_client,
+    role="professor",
+    expert_bot=expert_bot,
+    expert_client=expert_client,
 )
-professor_dp.callback_query.middleware(
-    ContextMiddleware(
-        professor_bot,
-        professor_client,
-        role="professor",
-        expert_bot=expert_bot,
-        expert_client=expert_client,
-    )
-)
+professor_dp.message.middleware(professor_context)
+professor_dp.callback_query.middleware(professor_context)
+professor_dp.guest_message.middleware(professor_context)
 
 
 async def run_expert_bot():

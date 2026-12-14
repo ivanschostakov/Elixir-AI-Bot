@@ -7,6 +7,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, CallbackQuery
 
 from config import EXPERT_BOT_TOKEN, OWNER_TG_IDS, BOT_KEYWORDS, EXPERT_ASSISTANT_ID, DOSE_ASSISTANT_ID, PROFESSOR_ASSISTANT_ID
+from src.bot.ai_maintenance import show_ai_maintenance
 from src.bot.keyboards import user_keyboards
 from src.bot.states import user_states
 from src.bot.texts import user_texts
@@ -65,6 +66,8 @@ async def _get_unverified_requests_count(user_id: int) -> int: return await weba
 @expert_user_router.message(CommandStart())
 @dose_user_router.message(CommandStart())
 async def handle_user_start(message: Message, state: FSMContext, expert_bot, expert_client):
+    if await show_ai_maintenance(message):
+        return
     user_id = message.from_user.id
     result = await CHAT_NOT_BANNED_FILTER(message)
     if not result: return await message.answer(user_texts.banned_in_channel)
@@ -101,6 +104,8 @@ async def handle_user_start(message: Message, state: FSMContext, expert_bot, exp
 @expert_user_router.message(user_states.Registration.phone)
 @dose_user_router.message(user_states.Registration.phone)
 async def handle_user_registration(message: Message, state: FSMContext, expert_bot, expert_client):
+    if await show_ai_maintenance(message):
+        return
     result = await CHAT_NOT_BANNED_FILTER(message)
     if not result: return await message.answer(user_texts.banned_in_channel)
     if not message.contact: return await message.answer(user_texts.verify_phone.replace('*', message.from_user.full_name), reply_markup=user_keyboards.phone)
@@ -130,6 +135,8 @@ async def handle_user_registration(message: Message, state: FSMContext, expert_b
 @expert_user_router.message(Command('new_chat'))
 @dose_user_router.message(Command('new_chat'))
 async def handle_new_chat(message: Message, state: FSMContext, expert_client):
+    if await show_ai_maintenance(message):
+        return
     result = await CHAT_NOT_BANNED_FILTER(message)
     if not result: return await message.answer(user_texts.banned_in_channel)
     conversation_id = await expert_client.create_conversation(user_id=message.from_user.id)
@@ -143,7 +150,9 @@ async def handle_new_chat(message: Message, state: FSMContext, expert_client):
 @expert_user_router.message(lambda message: not message.media_group_id and (message.photo or message.video or message.video_note or message.document or message.voice))
 @dose_user_router.message(lambda message: not message.media_group_id and (message.photo or message.video or message.video_note or message.document or message.voice))
 @with_action()
-async def handle_single_non_text_message(message: Message): return await message.answer(FEATURE_ONLY_BOT_MSG)
+async def handle_single_non_text_message(message: Message):
+    if not await show_ai_maintenance(message):
+        return await message.answer(FEATURE_ONLY_BOT_MSG)
 
 
 @expert_user_router.message(MediaGroupFilter())
@@ -151,6 +160,8 @@ async def handle_single_non_text_message(message: Message): return await message
 @media_group_handler(only_album=True)
 async def handle_media_group(messages: list[Message]):
     message = messages[0]
+    if await show_ai_maintenance(message):
+        return
     return await message.answer(FEATURE_ONLY_BOT_MSG)
 
 
@@ -158,6 +169,8 @@ async def handle_media_group(messages: list[Message]):
 @dose_user_router.message(lambda message: message.text and message.text.strip())
 @with_action()
 async def handle_text_message(message: Message, state: FSMContext, expert_bot, expert_client):
+    if await show_ai_maintenance(message):
+        return
     user_id = message.from_user.id
     result = await CHAT_NOT_BANNED_FILTER(message)
     if not result: return await message.answer(user_texts.banned_in_channel)
@@ -192,4 +205,8 @@ async def handle_text_message(message: Message, state: FSMContext, expert_bot, e
 
 @expert_user_router.callback_query()
 @dose_user_router.callback_query()
-async def handle_call(call: CallbackQuery): await call.message.answer("Напишите сообщение или очистите историю диалога командой /new_chat")
+async def handle_call(call: CallbackQuery):
+    if await show_ai_maintenance(call.message):
+        await call.answer()
+        return
+    await call.message.answer("Напишите сообщение или очистите историю диалога командой /new_chat")

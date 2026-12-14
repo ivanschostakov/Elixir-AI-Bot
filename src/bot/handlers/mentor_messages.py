@@ -1,8 +1,12 @@
 """Conversational transport helpers; existing access and accounting remain authoritative."""
 import asyncio
 
+from src.bot.ai_maintenance import show_ai_maintenance
+
 
 async def spoken_message(message, state, client):
+    if await show_ai_maintenance(message):
+        return
     from .new_user import webapp_client, _resolve_last_used, _ensure_user, _can_use_professor_mode, LAST_USED_PROFESSOR
     from .ai_helpers import _download_telegram_file_bytes
     from src.ai.helpers import check_blocked, CHAT_NOT_BANNED_FILTER

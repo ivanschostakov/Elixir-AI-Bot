@@ -18,6 +18,7 @@ import config
 from src.ai.mentor_copy import QUESTIONS
 from src.ai.helpers import with_action
 from src.ai.webapp_client import WebappBotApiError
+from src.bot.ai_maintenance import show_ai_maintenance
 from src.ai.telegram_mentor import (BridgeError, configured, api, set_mentor_enabled,
     mentor_enabled, save_opening_question, clear_opening_question, opening_question,
     reminder_was_delivered, remember_delivery, forget_delivery)
@@ -184,6 +185,8 @@ async def mentor_command(message:Message,state:FSMContext):
 
 
 async def ask(message,uid,text,*,context=None):
+    if await show_ai_maintenance(message):
+        return
     from .mentor_panel import MentorPanel
     if isinstance(message, MentorPanel):
         message.kind = "form"
@@ -265,6 +268,9 @@ async def show_reminders(message,uid):
 
 
 async def run_ai_action(query,state,professor_bot,professor_client,expert_client,text,*,instruction_context=None):
+    if await show_ai_maintenance(query.message):
+        await query.answer()
+        return True
     key = (query.from_user.id, query.data)
     if key in _running_ai_callbacks:
         await query.answer("Уже готовлю ответ на этот запрос.")

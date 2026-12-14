@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import time
 import asyncio
+from contextvars import ContextVar
 from weakref import WeakValueDictionary
 
 from pathlib import Path
@@ -22,6 +23,8 @@ from config import (
 )
 from src.ai.telegram_mentor import mentor_conversation, save_mentor_conversation
 
+turn_model_overrides: ContextVar[dict[str, str] | None] = ContextVar("turn_model_overrides", default=None)
+
 class ProfessorClient(AsyncClient):
     def __init__(self, api_key: str, assistant_id: str | None = None, *args, keyword: str | None = None, **kwargs):
         super().__init__(api_key=api_key, *args, **kwargs, max_retries=0)
@@ -29,7 +32,7 @@ class ProfessorClient(AsyncClient):
         resolved_keyword = keyword or BOT_KEYWORDS.get(assistant_id or "", "professor")
         if resolved_keyword not in {"professor", "dose", "new"}: resolved_keyword = "professor"
         self.__keyword = resolved_keyword
-        self.__model = "gpt-5.6-terra" if self.__keyword == "new" else "gpt-5-mini"
+        self.__model = "gpt-5.6-terra" if self.__keyword == "new" else "gpt-6.1-terra"
         self.__conversation_input_tokens: dict[str, int] = {}
         self.__plain_locks = WeakValueDictionary()
 
@@ -364,7 +367,8 @@ class ProfessorClient(AsyncClient):
             reasoning = {"effort": "low"}
             response_include = None
         allowed_functions = {tool["name"] for tool in tools if isinstance(tool, dict) and tool.get("type") == "function"}
-        response = await self.responses.create(model=self.__model, input=input_payload, instructions=instructions, conversation=ResponseConversationParamParam(id=conversation_id), tools=tools, include=response_include, reasoning=reasoning, truncation="auto")
+        model = (turn_model_overrides.get() or {}).get(self.__keyword, self.__model)
+        response = await self.responses.create(model=model, input=input_payload, instructions=instructions, conversation=ResponseConversationParamParam(id=conversation_id), tools=tools, include=response_include, reasoning=reasoning, truncation="auto")
         if context is not None:
             for round_index in range(6):
                 calls = [item for item in response.output if getattr(item, "type", None) == "function_call"]
@@ -381,7 +385,7 @@ class ProfessorClient(AsyncClient):
                     except (ValueError, TypeError, BridgeError):
                         result = {"ok": False, "error": "tool_failed", "message": "Действие не выполнено. Не утверждай, что профиль сохранён или каталог проверен. При неясных данных уточни один вопрос."}
                     outputs.append({"type": "function_call_output", "call_id": call.call_id, "output": json.dumps(result, ensure_ascii=False)})
-                response = await self.responses.create(model=self.__model, input=outputs, instructions=instructions,
+                response = await self.responses.create(model=model, input=outputs, instructions=instructions,
                     conversation=ResponseConversationParamParam(id=conversation_id), tools=tools,
                     tool_choice="none" if round_index == 5 else "auto", include=response_include,
                     reasoning=reasoning, truncation="auto")
